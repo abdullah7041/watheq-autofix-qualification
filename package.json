@@ -1,0 +1,17 @@
+{
+  "name": "watheq-autofix-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "node --check netlify/lib/model-registry.js",
+    "type:check": "tsc --noEmit --skipLibCheck --allowJs --checkJs --target es2022 netlify/lib/model-registry.js",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "tsx": "4.23.0",
+    "zod": "4.4.3",
+    "vitest": "4.1.10",
+    "typescript": "6.0.3"
+  }
+}
