@@ -1,18 +1,55 @@
-name: Signed sandbox qualification
+name: Review fixes against the existing draft
 on: workflow_dispatch
-permissions: {}
+permissions: {contents: read, pull-requests: read, actions: read}
 jobs:
-  exercise:
-    if: github.repository == 'abdullah7041/watheq-autofix-qualification' && github.ref == 'refs/heads/main'
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
-    permissions: {actions: write, contents: read, pull-requests: read}
+    timeout-minutes: 15
+    env:
+      RELEASE: 6adb14264713e9c058c4baf89c421af93ca9de4d
+      BASE_SHA: 6adb14264713e9c058c4baf89c421af93ca9de4d
+      ISSUE: '163'
+      SIGNAL: optimize
+      KIND: Error
     steps:
       - uses: actions/checkout@v4
-        with: {persist-credentials: false}
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node --import tsx fixture/exercise.mjs
+        with: {fetch-depth: 0, persist-credentials: false}
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test scripts/autofix/check-enabled.test.mjs
+          python3 -B -m unittest discover -s scripts/autofix -p test_incident.py
+      - name: Read the active fixture workflow through authenticated intake
+        env:
+          AUTOFIX_ENABLED: 'true'
+          AUTOFIX_DISPATCH_TOKEN: ${{ github.token }}
+        run: node --import tsx fixture/readiness.mjs
+      - id: verify
+        name: Check the exact draft patch in isolated red and green containers
+        run: |
+          git fetch --quiet origin refs/pull/1/head
+          tip=$(git rev-parse FETCH_HEAD)
+          test "$tip" = e5ec2557b113c4dcace54c54188333a5ab43b950
+          bundle="$RUNNER_TEMP/repair"
+          mkdir "$bundle"
+          regression=netlify/functions/__tests__/autofix-163.test.ts
+          echo "$regression" > "$bundle/test-path"
+          git diff "$BASE_SHA" "$tip" -- "$regression" > "$bundle/test.diff"
+          git diff "$BASE_SHA" "$tip" -- netlify/lib/model-registry.js > "$bundle/fix.diff"
+          bash scripts/autofix/verify.sh
+      - id: recover
+        name: Reconcile the existing verified draft using read-only GitHub access
         env:
           GH_TOKEN: ${{ github.token }}
-          AUTOFIX_DISPATCH_TOKEN: ${{ github.token }}
-          AUTOFIX_REPOSITORY: ${{ github.repository }}
+          VERIFY_EVIDENCE: ${{ steps.verify.outputs.evidence }}
+        run: |
+          cp scripts/autofix/publish.sh "$RUNNER_TEMP/publish.sh"
+          bash "$RUNNER_TEMP/publish.sh"
+      - name: Confirm only the original draft exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERED_URL: ${{ steps.recover.outputs.url }}
+          STATUS: ${{ steps.recover.outputs.status }}
+        run: |
+          test "$RECOVERED_URL" = "https://github.com/$GITHUB_REPOSITORY/pull/1"
+          test "$STATUS" = ready
+          gh api "repos/$GITHUB_REPOSITORY/pulls?state=all" --jq 'length == 1 and .[0].draft and .[0].state == "open"' | grep -Fx true

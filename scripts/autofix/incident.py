@@ -177,24 +177,26 @@ def report():
     repo = os.environ["GITHUB_REPOSITORY"]
     run = f"https://github.com/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     pr = os.environ.get("PR_URL", "")
-    if re.fullmatch(r"https://github\.com/" + re.escape(repo) + r"/pull/\d+", pr):
-        status = "Synthetic regression failed before the fix and passed afterward. Lint, types and tests passed on the PR base. Review and merge on your phone:\n" + pr
+    has_pr = bool(re.fullmatch(r"https://github\.com/" + re.escape(repo) + r"/pull/\d+", pr))
+    if has_pr and os.getenv("STATUS") == "draft_unconfirmed":
+        status = "GitHub acknowledged the pull request. Confirm its draft state before review.\n" + pr
+    elif has_pr:
+        status = "Synthetic regression failed before the fix and passed afterward. Lint, types and tests passed on the PR base. Review the draft, mark it ready and obtain the required approval before merging:\n" + pr
     else:
         status = STATUS.get(os.getenv("STATUS"), STATUS["unverified"])
     description = OUTCOMES.get(signal, f"The {signal} workflow reported {kind}.")
     message = f"Watheq · Sentry issue {issue}\n{description}\nRelease: {release[:12]}\n{status}\nEvidence: {run}"
-    succeeded = bool(re.fullmatch(r"https://github\.com/" + re.escape(repo) + r"/pull/\d+", pr))
-    print(json.dumps({"issue": issue, "outcome": "pr_open" if succeeded else "failed", "pr": pr if succeeded else None, "reason": status}))
+    print(json.dumps({"issue": issue, "outcome": "pr_open" if has_pr else "failed", "pr": pr if has_pr else None, "reason": status}))
     if os.getenv("GH_TOKEN"):
-        result = "success" if succeeded else "failed"
+        result = "success" if has_pr else "failed"
         write_ref(repo, f"autofix-result/{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-{result}")
     failures = []
-    if not succeeded and os.getenv("SENTRY_COMMENT_TOKEN"):
+    if not has_pr and os.getenv("SENTRY_COMMENT_TOKEN"):
         try:
             sentry_comment(issue, message)
         except (OSError, ValueError):
             failures.append("Sentry diagnosis delivery failed")
-    elif not succeeded:
+    elif not has_pr:
         failures.append("Sentry comment credential unavailable")
     try:
         send_report(message)

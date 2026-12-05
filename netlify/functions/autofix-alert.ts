@@ -65,7 +65,7 @@ export const handler: Handler = async event => {
   const { AUTOFIX_SENTRY_SECRET: secret, AUTOFIX_SENTRY_PROJECT: project,
     AUTOFIX_DISPATCH_TOKEN: token, AUTOFIX_REPOSITORY: repo } = process.env;
   const enabled = process.env.AUTOFIX_ENABLED === 'true';
-  const configured = Boolean(secret && project && token && repo && /^[\w.-]+\/[\w.-]+$/.test(repo));
+  const configured = Boolean(secret && project && /^\d{1,20}$/.test(project) && token && repo && /^[\w.-]+\/[\w.-]+$/.test(repo));
   if (event.httpMethod === 'GET') {
     if (autofixProbeStatus(event.headers['x-watheq-autofix-probe']) !== 'authorized') return reply(404);
     const health = (statusCode: number, reason: string) => ({
@@ -78,7 +78,12 @@ export const handler: Handler = async event => {
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
         signal: AbortSignal.timeout(5000),
       });
-      if (response.status === 200) return health(200, 'workflow_readable');
+      if (response.status === 200) {
+        const workflow = z.object({ state: z.string() }).safeParse(await response.json());
+        if (workflow.success && workflow.data.state === 'active') return health(200, 'workflow_readable');
+        if (workflow.success && workflow.data.state.startsWith('disabled_')) return health(423, 'workflow_disabled');
+        return health(503, 'workflow_access');
+      }
       if (response.status === 429 || response.status >= 500 || response.headers.has('retry-after') ||
           response.headers.get('x-ratelimit-remaining') === '0') return health(503, 'github_unavailable');
       return health(503, 'workflow_access');
