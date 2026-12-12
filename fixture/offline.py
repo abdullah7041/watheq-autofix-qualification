@@ -1,0 +1,61 @@
+"""No network routes out of this fixture. No API credential or real input."""
+import io
+import json
+from email.message import Message
+from unittest.mock import patch
+
+import gateway
+
+
+def event(name, **fields):
+    return ("data: " + json.dumps(dict(type=name, **fields)) + "\n\n").encode()
+
+
+class Service:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def request(self, method, path, body, headers):
+        request = json.loads(body)
+        assert method == "POST" and path == "/api/v1/responses"
+        assert request["model"] == gateway.MODEL and request["reasoning"]["effort"] == "medium"
+        assert request["max_output_tokens"] == gateway.MAX_OUTPUT
+        assert headers["Authorization"] == "Bearer synthetic"
+
+    def getresponse(self):
+        item = dict(id="msg_test", type="message", role="assistant", status="completed",
+                    content=[dict(type="output_text", text="fixture success", annotations=[])])
+        usage = dict(cost=0.001, input_tokens=8, output_tokens=2, total_tokens=10)
+        response = io.BytesIO(event("response.created", response=dict(id="resp_test", status="in_progress")) +
+                              event("response.output_item.done", output_index=0, item=item) +
+                              event("response.completed", response=dict(id="resp_test", status="completed",
+                                                                         output=[item], usage=usage)))
+        response.status = 200
+        response.headers = Message()
+        response.headers["Content-Type"] = "text/event-stream"
+        return response
+
+    def close(self):
+        pass
+
+
+original = gateway.clean_request
+
+
+def contract(data):
+    print("client", data.get("model"), "stream", data.get("stream"),
+          "tool types", sorted({t["type"] for t in data.get("tools", [])}),
+          "input types", sorted({i.get("type", "message") for i in data["input"]}))
+    try:
+        return original(data)
+    except ValueError as err:
+        print("rejected:", str(err)[:65])
+        raise
+
+
+catalogue = dict(data=[dict(id=gateway.MODEL, pricing=dict(prompt="0.000002", completion="0.00001"))])
+with patch.object(gateway, "clean_request", contract), patch.object(gateway.http.client, "HTTPSConnection", Service), \
+        patch.object(gateway, "urlopen", side_effect=lambda *a, **k: io.BytesIO(json.dumps(catalogue).encode())):
+    with gateway.HTTPServer(("0.0.0.0", 8080), gateway.Gateway) as server:
+        server.ledger = gateway.Ledger()
+        server.serve_forever()

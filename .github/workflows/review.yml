@@ -16,13 +16,15 @@ jobs:
         with: {persist-credentials: false}
       - run: python3 -B -m unittest discover -s scripts/autofix -p 'test_*.py'
       - run: node --test scripts/autofix/check-enabled.test.mjs
+      - name: Exercise pinned Codex client through the gateway offline
+        run: bash fixture/check-client.sh
       - name: Verify the paid path is locked without a trial credential
         run: |
           node --check fixture/exercise.mjs
           bash -n scripts/autofix/repair.sh
           if ISSUE=2263 OPENROUTER_API_KEY=synthetic TRIAL_SHA="$GITHUB_SHA" python3 fixture/services.py budget; then exit 1; fi
       - name: Verify the synthetic regression against this revision
-        if: github.head_ref == 'codex/qualify-guards'
+        if: github.head_ref == 'codex/qualify-guards' || github.head_ref == 'codex/autofix-gateway-qualification'
         env:
           OPENROUTER_API_KEY: synthetic
         run: |
