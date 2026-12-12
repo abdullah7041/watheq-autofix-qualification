@@ -43,6 +43,8 @@ original = gateway.clean_request
 
 
 def contract(data):
+    for tool in data.get("tools", []):
+        print("tool descriptor", tool["type"], tool.get("name"), [(t["type"], t.get("name")) for t in tool.get("tools", [])])
     print("request bytes", len(json.dumps(data).encode()), "fields", sorted(data.keys()))
     for item in data["input"]:
         if item.get("type") != "additional_tools":

@@ -21,6 +21,13 @@ cat > "$RUNNER_TEMP/model-home/.codex/config.toml" <<'TOML'
 model = "openai/gpt-6.2-sol"
 model_reasoning_effort = "medium"
 model_provider = "openrouter"
+web_search = "disabled"
+[features]
+incremental_tools = false
+incremental_tools_legacy = false
+incremental_tools_legacy_gcp = false
+multi_agent = false
+image_generation = false
 [model_providers.openrouter]
 name = "OpenRouter"
 base_url = "http://model-gateway:8080/api/v1"
