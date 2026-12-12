@@ -12,9 +12,9 @@ if os.environ['GITHUB_REPOSITORY'] != 'abdullah7041/watheq-autofix-qualification
     raise SystemExit('Unexpected repository')
 if sys.argv[1] == 'budget':
     data = dict(limit=5, limit_reset='monthly', include_byok_in_limit=True, limit_remaining=5)
-    if os.environ['ISSUE'] == '166':
+    if os.environ['ISSUE'] == '2166':
         data['limit_remaining'] = 0
-    if os.environ['ISSUE'] == '167':
+    if os.environ['ISSUE'] == '2167':
         del data['limit']
     with patch.object(incident, 'urlopen', return_value=io.BytesIO(json.dumps({'data': data}).encode())):
         incident.budget()

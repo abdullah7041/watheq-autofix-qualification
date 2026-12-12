@@ -14,7 +14,7 @@ def split_paths(records, issue):
         if not re.fullmatch(r"(src|netlify/functions|netlify/lib)/[a-zA-Z0-9_./-]+\.(js|jsx|ts|tsx|css)", path):
             raise ValueError("Change outside the repair scope")
         if any(part.startswith(".") for part in path.split("/")) or re.search(
-            r"auth|billing|checkout|payment|geidea|credit|supabase|rate-limiter|security|webhook|privateSession|user-data",
+            r"auth|billing|checkout|payment|geidea|credit|supabase|rate-limiter|security|webhook|privateSession|user-data|migration|sentry|monitoring|telemetry|watchdog|incident|/admin",
             path, re.IGNORECASE,
         ):
             raise ValueError("Protected source path")

@@ -1,5 +1,0 @@
-server {
-  listen 8080;
-  access_log off;
-  location / { return 404; }
-}

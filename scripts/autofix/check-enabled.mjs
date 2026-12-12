@@ -13,6 +13,7 @@ export async function heartbeat(env, request = fetch) {
     });
     const reason = response.headers.get('x-watheq-intake');
     if (response.status === 200 && reason === 'workflow_readable') return 'ready (workflow readable). Dispatch untested.';
+    if (response.status === 423 && reason === 'workflow_disabled') return 'disabled (GitHub workflow)';
     if (response.status === 423 && reason === 'disabled') return 'disabled (intake)';
     if (response.status === 503 && reason === 'github_unavailable') return 'intake_unreachable (GitHub lookup)';
     if (response.status === 503 && reason === 'workflow_access') return 'misconfigured (GitHub workflow access)';

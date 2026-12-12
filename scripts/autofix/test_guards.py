@@ -1,0 +1,75 @@
+import unittest
+from unittest.mock import patch
+import os
+import incident
+from gateway import clean_request, Ledger, MODEL, CAP
+from policy import protected
+import json
+from verify_results import verify
+
+
+class Safety(unittest.TestCase):
+    def test_policy(self):
+        admin = dict(actor_id=5, actor_type="RepositoryRole", bypass_mode="pull_request")
+        review = dict(id=1, enforcement="active", bypass_actors=[admin], rules=[dict(type="update"),
+            dict(type="pull_request", parameters=dict(required_approving_review_count=1, dismiss_stale_reviews_on_push=True))])
+        ci = dict(id=2, enforcement="active", bypass_actors=[], rules=[dict(type="required_status_checks",
+            parameters=dict(required_status_checks=[dict(context="quality", integration_id=15368)]))])
+        effective = [dict(ruleset_id=1), dict(ruleset_id=2)]
+        self.assertTrue(protected(effective, [review, ci]))
+        for change in (dict(enforcement="disabled"), dict(bypass_actors=None), dict(rules=review["rules"][1:]),
+                       dict(bypass_actors=[admin, dict(actor_type="Integration")])):
+            self.assertFalse(protected(effective, [dict(review, **change), ci]))
+        self.assertFalse(protected(effective, [review]))
+        self.assertFalse(protected(effective, [review, dict(ci, bypass_actors=[admin])]))
+
+    def test_gateway(self):
+        request = dict(model=MODEL, stream=True, input=[dict(role="user", content="fixture")])
+        body = clean_request(dict(request, provider={"allow_fallbacks": True}, max_output_tokens=999999))
+        self.assertFalse(json.loads(body)["provider"]["allow_fallbacks"])
+        self.assertEqual(json.loads(body)["max_output_tokens"], 4096)
+        for change in (dict(model="other"), dict(tools=[dict(type="web_search")]),
+                       dict(input=[dict(content=[dict(type="input_image")])])):
+            with self.assertRaises(ValueError):
+                clean_request(dict(request, **change))
+        ledger = Ledger()
+        reserve = ledger.reserve(body)
+        self.assertEqual(ledger.remaining, CAP - reserve)
+        ledger.reconcile(reserve, {"cost": "0.0123451"})
+        self.assertEqual(ledger.remaining, CAP - 12346)
+        ledger.reserve(b"x"*100000)
+        with self.assertRaises(ValueError):
+            ledger.reserve(b"x"*100000)
+        ledger = Ledger()
+        for _ in range(12):
+            ledger.reconcile(ledger.reserve(body), {"cost": "0.0001"})
+        with self.assertRaises(ValueError):
+            ledger.reserve(body)
+
+    def test_monthly_reservations(self):
+        with patch.object(incident, "refs", return_value=[[dict(ref=str(i)) for i in range(10)]]), \
+                patch.object(incident, "write_ref") as write:
+            self.assertFalse(incident.reserve_month("owner/repo"))
+            write.assert_not_called()
+
+    def test_neutral_abstentions(self):
+        pages = [[dict(ref=f"refs/tags/autofix-result/{i}-1-neutral") for i in range(3)]]
+        self.assertEqual(incident.consecutive_failures(pages, 0), 0)
+
+    def test_underfunded(self):
+        for balance in (0.49, 6, float("inf"), float("nan")):
+            self.assertNotEqual(incident.budget_status(dict(limit=5, limit_reset="monthly",
+                include_byok_in_limit=True, limit_remaining=balance)), "ready")
+
+    def test_unrelated_test(self):
+        case = dict(fullName="button is blue", status="failed", failureMessages=["AssertionError: wrong color"])
+        with self.assertRaises(ValueError):
+            verify([case], [dict(case, status="passed")], "optimize")
+
+    def test_diagnosis_only(self):
+        with patch.dict(os.environ, ISSUE="12", SIGNAL="user-credits", KIND="Error", RELEASE="a"*40,
+                        AUTOFIX_ENABLED="true", GITHUB_REPOSITORY="owner/repo"), \
+                patch.object(incident, "gh", side_effect=AssertionError("unexpected GitHub access")), \
+                patch.object(incident, "decision") as decision:
+            incident.claim()
+            decision.assert_called_once_with("diagnosis_only")
