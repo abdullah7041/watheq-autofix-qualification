@@ -2,13 +2,29 @@ import unittest
 from unittest.mock import patch
 import os
 import incident
-from gateway import clean_request, Ledger, MODEL, CAP
-from policy import protected
+from gateway import clean_request, check_rates, Ledger, MODEL, CAP
+from policy import protected, actors_for, ADMIN
 import json
 from verify_results import verify
 
 
 class Safety(unittest.TestCase):
+    def test_hidden_bypasses_require_exact_owner_reviewed_revision(self):
+        item = dict(id=28836833, updated_at="2026-12-12T04:08:54.853+03:00")
+        self.assertEqual(actors_for(item), [ADMIN])
+        self.assertIsNone(actors_for(dict(item, updated_at="2026-12-12T04:08:54.854+03:00")))
+        self.assertIsNone(actors_for(dict(item, id=999)))
+        self.assertEqual(actors_for(dict(item, bypass_actors=[])), [])
+
+    def test_rates(self):
+        rates = dict(prompt="0.000002", completion="0.00001")
+        check_rates([dict(id=MODEL, pricing=rates)])
+        for change in (dict(prompt="0.02"), dict(request="1"), dict(overrides=[dict(min_prompt_tokens=10)])):
+            with self.assertRaises(ValueError):
+                check_rates([dict(id=MODEL, pricing=dict(rates, **change))])
+        with self.assertRaises(ValueError):
+            check_rates([])
+
     def test_policy(self):
         admin = dict(actor_id=5, actor_type="RepositoryRole", bypass_mode="pull_request")
         review = dict(id=1, enforcement="active", bypass_actors=[admin], rules=[dict(type="update"),

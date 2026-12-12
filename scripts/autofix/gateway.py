@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+from urllib.request import urlopen
 from decimal import Decimal, ROUND_CEILING
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -10,6 +11,18 @@ CAP = 500_000  # microdollars
 MAX_CALLS = 12
 MAX_BYTES = 110_000
 MAX_OUTPUT = 4096
+
+
+def check_rates(models):
+    [rates] = [model["pricing"] for model in models if model["id"] == MODEL]
+    ceilings = {"prompt": "0.000002", "completion": "0.00001", "input_cache_write": "0.000003",
+                "input_cache_read": "0.000002", "request": "0", "internal_reasoning": "0"}
+    for field, maximum in ceilings.items():
+        value = rates[field] if field in ("prompt", "completion") else rates.get(field, "0")
+        if not 0 <= Decimal(value) <= Decimal(maximum):
+            raise ValueError("Unknown or excessive model rate")
+    if any(int(tier.get("min_prompt_tokens", 0)) <= MAX_BYTES + 8192 for tier in rates.get("overrides", [])):
+        raise ValueError("Variable pricing within the request limit")
 
 
 def clean_request(data):
@@ -82,6 +95,8 @@ class Gateway(BaseHTTPRequestHandler):
             return self.send_error(400, "Unsupported request or budget reached")
         upstream = http.client.HTTPSConnection("openrouter.ai", timeout=150)
         try:
+            with urlopen("https://openrouter.ai/api/v1/models", timeout=10) as catalogue:
+                check_rates(json.load(catalogue)["data"])
             upstream.request("POST", self.path, body, {
                 "Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"],
                 "Content-Type": "application/json", "Accept": "text/event-stream"})

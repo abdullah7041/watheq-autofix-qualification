@@ -1,9 +1,28 @@
 """Require the effective main rules, including an explicit bypass inventory."""
 import json
 import os
+from datetime import datetime
 from incident import gh
 
 SANDBOX = "abdullah7041/watheq-autofix-qualification"
+ADMIN = {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_request"}
+# GitHub hides bypass lists from job tokens. These exact revisions were inspected
+# with owner access. Any edit, including a bypass change, invalidates the pin.
+REVIEWED = {
+    28773268: ("2026-12-04T18:28:11.389Z", []),
+    28836833: ("2026-12-12T01:08:54.853Z", [ADMIN]),
+    28836827: ("2026-12-05T22:27:18.963Z", []),
+}
+
+
+def actors_for(item):
+    if "bypass_actors" in item:
+        return item["bypass_actors"]
+    if item["id"] in REVIEWED and item.get("updated_at"):
+        stamp, actors = REVIEWED[item["id"]]
+        if datetime.fromisoformat(item["updated_at"]) == datetime.fromisoformat(stamp):
+            return actors
+    return None
 
 
 def protected(effective, rulesets, sandbox=False):
@@ -12,7 +31,7 @@ def protected(effective, rulesets, sandbox=False):
     for item in rulesets:
         if item.get("enforcement") != "active" or item["id"] not in active:
             continue
-        actors = item.get("bypass_actors")
+        actors = actors_for(item)
         if not isinstance(actors, list):
             continue
         rules = {rule["type"]: rule.get("parameters", {}) for rule in item["rules"]}
@@ -25,8 +44,7 @@ def protected(effective, rulesets, sandbox=False):
         if sandbox:
             review |= not actors and params.get("require_last_push_approval") is True
         else:
-            review |= "update" in rules and actors == [
-                {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_request"}]
+            review |= "update" in rules and actors == [ADMIN]
     return review and (sandbox or ci)
 
 
