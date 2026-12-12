@@ -7,7 +7,7 @@ git clone -q --no-checkout --separate-git-dir="$meta" "$GITHUB_WORKSPACE" "$sour
 git -C "$source_dir" checkout -q --detach "$RELEASE"
 # The container sees a source export. Its Git object store and remote stay on the host.
 unlink "$source_dir/.git"
-if [[ "$ISSUE" == 2263 ]]; then
+if [[ "$ISSUE" == 3263 ]]; then
   [[ "$TRIAL_SHA" == "$RELEASE" && "$GITHUB_SHA" == "$RELEASE" && "$GITHUB_RUN_ATTEMPT" == 1 ]]
   docker build -q -t watheq-repair -f fixture/Model.Dockerfile .
   # Keep the known answer and the qualification harness out of the model input.
@@ -46,7 +46,7 @@ Run the test before the fix. If it fails for the reported reason, correct the pr
 Leave only the new test and minimal production code in src, netlify/functions or netlify/lib. Do not edit existing tests, manifests or monitoring to suppress the failure.
 If there is insufficient incident evidence, an upstream outage, or a security incident requiring investigation, leave the source untouched.
 Write a single status to /home/repair/result: candidate, upstream, or unreproduced. No fix is released by this job."
-if [[ "$ISSUE" == 2263 ]]; then
+if [[ "$ISSUE" == 3263 ]]; then
   prompt+=" This tiny synthetic project has no CLAUDE.md. Investigate netlify/lib/model-registry.js. The retired Flash route returns 404. The successor google/gemini-3.5-flash-lite returns a valid summary. A refusal must be AI_PROVIDER_ERROR before charge. Use only local synthetic callbacks. Work within twelve model calls."
 fi
 client_status=0
@@ -54,9 +54,14 @@ timeout 18m docker run "${opts[@]}" --network "$network" -e ISSUE -e MODEL_GATEW
   codex exec --skip-git-repo-check --ephemeral --dangerously-bypass-approvals-and-sandbox "$prompt" >/dev/null 2>&1 || client_status=$?
 # Only the trusted gateway emits these bounded fields. Never export prompts,
 # provider bodies, CLI stderr or model-generated content to Actions logs.
-if [[ "$ISSUE" == 2263 ]]; then
-  diagnostics=$(docker logs "$gateway" 2>/dev/null | grep -E '^(gateway=[a-z0-9_]{1,48}|requests=[0-9]+ remaining_microdollars=[0-9]+)$' | tail -3 || true)
-  printf 'client_exit=%s\n%s\n' "$client_status" "${diagnostics:-gateway=no_request}" | tee -a "$GITHUB_STEP_SUMMARY"
+if [[ "$ISSUE" == 3263 ]]; then
+  diagnostics=$(docker logs "$gateway" 2>/dev/null | grep -E '^(gateway=[a-z0-9_]{1,48}|requests=[0-9]+ remaining_microdollars=[0-9]+)$' || true)
+  printf 'client_exit=%s\n%s\n' "$client_status" "${diagnostics:-gateway=no_request}" | tail -15 | tee -a "$GITHUB_STEP_SUMMARY"
+  # A stream can complete at the client before the gateway validates its cost.
+  if [[ "$diagnostics" == *gateway=* || ! "$diagnostics" =~ requests=[1-9][0-9]*[[:space:]]remaining_microdollars=[0-9]+$ ]]; then
+    echo 'status=unverified' >> "$GITHUB_OUTPUT"
+    exit 0
+  fi
 fi
 if [[ "$client_status" != 0 ]]; then
   echo 'status=unverified' >> "$GITHUB_OUTPUT"

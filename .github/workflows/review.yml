@@ -8,7 +8,7 @@ jobs:
     env:
       SIGNAL: optimize
       KIND: Error
-      ISSUE: '2163'
+      ISSUE: '3163'
       RELEASE: ${{ github.sha }}
       BASE_SHA: ${{ github.sha }}
     steps:
@@ -22,7 +22,7 @@ jobs:
         run: |
           node --check fixture/exercise.mjs
           bash -n scripts/autofix/repair.sh
-          if ISSUE=2263 OPENROUTER_API_KEY=synthetic TRIAL_SHA="$GITHUB_SHA" python3 fixture/services.py budget; then exit 1; fi
+          if ISSUE=3263 OPENROUTER_API_KEY=synthetic TRIAL_SHA="$GITHUB_SHA" python3 fixture/services.py budget; then exit 1; fi
       - name: Verify the synthetic regression against this revision
         if: github.head_ref == 'codex/qualify-guards' || github.head_ref == 'codex/autofix-gateway-qualification'
         env:

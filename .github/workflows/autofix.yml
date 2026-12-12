@@ -68,7 +68,7 @@ jobs:
         run: python3 fixture/services.py budget
         env:
           TRIAL_SHA: ${{ vars.AUTOFIX_TRIAL_SHA }}
-          OPENROUTER_API_KEY: ${{ inputs.issue == '2263' && secrets.AUTOFIX_TRIAL_KEY || 'synthetic' }}
+          OPENROUTER_API_KEY: ${{ inputs.issue == '3263' && secrets.AUTOFIX_TRIAL_KEY || 'synthetic' }}
       - name: Record a budget refusal without consuming a claim
         if: steps.budget.outputs.status != '' && steps.budget.outputs.status != 'ready'
         run: echo "${{ steps.budget.outputs.status }}" >> "$GITHUB_STEP_SUMMARY"
@@ -102,19 +102,19 @@ jobs:
         run: python3 fixture/services.py budget
         env:
           TRIAL_SHA: ${{ vars.AUTOFIX_TRIAL_SHA }}
-          OPENROUTER_API_KEY: ${{ inputs.issue == '2263' && secrets.AUTOFIX_TRIAL_KEY || 'synthetic' }}
+          OPENROUTER_API_KEY: ${{ inputs.issue == '3263' && secrets.AUTOFIX_TRIAL_KEY || 'synthetic' }}
       - id: agent
         if: env.AUTOFIX_ENABLED == 'true' && steps.budget.outputs.status == 'ready'
         run: bash scripts/autofix/repair.sh
         env:
           TRIAL_SHA: ${{ vars.AUTOFIX_TRIAL_SHA }}
-          OPENROUTER_API_KEY: ${{ inputs.issue == '2263' && secrets.AUTOFIX_TRIAL_KEY || 'synthetic' }}
+          OPENROUTER_API_KEY: ${{ inputs.issue == '3263' && secrets.AUTOFIX_TRIAL_KEY || 'synthetic' }}
       - id: remaining
         if: always() && steps.budget.outputs.status == 'ready'
         run: python3 fixture/services.py budget
         env:
           TRIAL_SHA: ${{ vars.AUTOFIX_TRIAL_SHA }}
-          OPENROUTER_API_KEY: ${{ inputs.issue == '2263' && secrets.AUTOFIX_TRIAL_KEY || 'synthetic' }}
+          OPENROUTER_API_KEY: ${{ inputs.issue == '3263' && secrets.AUTOFIX_TRIAL_KEY || 'synthetic' }}
       - id: final
         if: always()
         env:
