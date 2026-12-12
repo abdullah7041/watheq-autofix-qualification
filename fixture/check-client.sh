@@ -19,6 +19,6 @@ timeout 90s docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security
   --network "$net" --pids-limit 512 --memory 5g -v "$work:/work" -w /work -e HOME=/home/repair \
   -v "$home:/home/repair" -e MODEL_GATEWAY=isolated-runner watheq-repair \
   codex exec --skip-git-repo-check --ephemeral --dangerously-bypass-approvals-and-sandbox \
-  'Return the words fixture success. Do not call tools.' > "$work/reply"
+  'Check the local tool and return fixture success.' > "$work/reply"
 grep -Fx 'fixture success' "$work/reply"
-docker logs "$net" | grep -Fx 'requests=1 remaining_microdollars=499000'
+docker logs "$net" | grep -Fx 'requests=2 remaining_microdollars=498000'

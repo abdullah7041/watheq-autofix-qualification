@@ -23,6 +23,8 @@ model_reasoning_effort = "medium"
 model_provider = "openrouter"
 web_search = "disabled"
 [features]
+code_mode = false
+code_mode_only = false
 image_generation = false
 [agents]
 enabled = false
@@ -47,13 +49,16 @@ Write a single status to /home/repair/result: candidate, upstream, or unreproduc
 if [[ "$ISSUE" == 2263 ]]; then
   prompt+=" This tiny synthetic project has no CLAUDE.md. Investigate netlify/lib/model-registry.js. The retired Flash route returns 404. The successor google/gemini-3.5-flash-lite returns a valid summary. A refusal must be AI_PROVIDER_ERROR before charge. Use only local synthetic callbacks. Work within twelve model calls."
 fi
-if ! timeout 18m docker run "${opts[@]}" --network "$network" -e ISSUE -e MODEL_GATEWAY=isolated-runner watheq-repair \
-  codex exec --skip-git-repo-check --ephemeral --dangerously-bypass-approvals-and-sandbox "$prompt" >/dev/null 2>&1; then
+client_status=0
+timeout 18m docker run "${opts[@]}" --network "$network" -e ISSUE -e MODEL_GATEWAY=isolated-runner watheq-repair \
+  codex exec --skip-git-repo-check --ephemeral --dangerously-bypass-approvals-and-sandbox "$prompt" >/dev/null 2>&1 || client_status=$?
+# Only the trusted gateway emits these bounded fields. Never export prompts,
+# provider bodies, CLI stderr or model-generated content to Actions logs.
+diagnostics=$(docker logs "$gateway" 2>/dev/null | grep -E '^(gateway=[a-z0-9_]{1,48}|requests=[0-9]+ remaining_microdollars=[0-9]+)$' | tail -3 || true)
+printf 'client_exit=%s\n%s\n' "$client_status" "${diagnostics:-gateway=no_request}" | tee -a "$GITHUB_STEP_SUMMARY"
+if [[ "$client_status" != 0 ]]; then
   echo 'status=unverified' >> "$GITHUB_OUTPUT"
   exit 0
-fi
-if [[ "$ISSUE" == 2263 ]]; then
-  docker logs "$gateway" 2>/dev/null | grep -E '^requests=[0-9]+ remaining_microdollars=[0-9]+$' | tail -1 >> "$GITHUB_STEP_SUMMARY"
 fi
 result="$RUNNER_TEMP/model-home/result"
 if [[ ! -f "$result" || -L "$result" || $(stat -c %s "$result") -gt 32 ]]; then

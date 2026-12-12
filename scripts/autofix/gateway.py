@@ -27,7 +27,7 @@ def check_rates(models):
 
 def local_tools(items):
     # Codex 0.172 places local descriptors in an additional_tools input item.
-    # Send only the two shell functions to the Responses API. Never forward
+    # Send only local execution tools to the Responses API. Never forward
     # hosted tools, delegation, remote servers, or the opaque descriptor item.
     functions = {}
     for item in items:
@@ -42,12 +42,15 @@ def local_tools(items):
                 continue
             for tool in group["tools"]:
                 name = tool.get("name")
-                if name not in ("exec_command", "write_stdin"):
+                if name == "exec" and tool["type"] == "custom":
+                    functions[name] = {key: tool[key] for key in ("name", "type", "description", "format") if key in tool}
+                    continue
+                if name not in ("exec_command", "write_stdin", "wait"):
                     continue
                 if tool["type"] != "function" or not isinstance(tool.get("parameters"), dict):
                     raise ValueError("Invalid local function")
                 functions[name] = {key: tool[key] for key in ("name", "type", "parameters", "description") if key in tool}
-    if "exec_command" not in functions:
+    if not {"exec", "exec_command"}.intersection(functions):
         raise ValueError("No local execution tool")
     return list(functions.values())
 
@@ -117,29 +120,38 @@ class Gateway(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path != "/api/v1/responses":
+            print("gateway=unsupported_route", flush=True)
             return self.send_error(404)
+        stage = "invalid_frame"
         try:
             size = int(self.headers["Content-Length"])
             if not 0 < size <= MAX_BYTES or self.headers.get("Transfer-Encoding"):
                 raise ValueError()
+            stage = "unsupported_request"
             body = clean_request(json.loads(self.rfile.read(size)))
+            stage = "reservation_refused"
             reserve = self.server.ledger.reserve(body)
         except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            print("gateway=" + stage, flush=True)
             return self.send_error(400, "Unsupported request or budget reached")
         upstream = http.client.HTTPSConnection("openrouter.ai", timeout=150)
         try:
+            stage = "pricing_unconfirmed"
             with urlopen("https://openrouter.ai/api/v1/models", timeout=10) as catalogue:
                 check_rates(json.load(catalogue)["data"])
+            stage = "provider_unreachable"
             upstream.request("POST", self.path, body, {
                 "Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"],
                 "Content-Type": "application/json", "Accept": "text/event-stream"})
             response = upstream.getresponse()
             if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
+                print("gateway=provider_response_" + str(response.status), flush=True)
                 self.server.ledger.remaining = 0
                 return self.send_error(502, "Provider unavailable")
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
+            stage = "stream_incomplete"
             usage = None
             for line in response:
                 if line.startswith(b"data:") and line[5:].strip() != b"[DONE]":
@@ -147,8 +159,10 @@ class Gateway(BaseHTTPRequestHandler):
                     if event.get("type") == "response.completed":
                         usage = event["response"]["usage"]
                 self.wfile.write(line)
+            stage = "usage_unconfirmed"
             self.server.ledger.reconcile(reserve, usage)
         except Exception:
+            print("gateway=" + stage, flush=True)
             # A failed connection may still have been billed. Never release the reservation.
             self.server.ledger.remaining = 0
         finally:
