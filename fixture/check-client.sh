@@ -7,7 +7,7 @@ work=$(mktemp -d)
 mkdir -p "$home/.codex"
 sed -n '/^model = /,/^TOML$/p' scripts/autofix/repair.sh | sed '$d' > "$home/.codex/config.toml"
 grep -Fx 'base_url = "http://model-gateway:8080/api/v1"' "$home/.codex/config.toml"
-docker build -q -t watheq-repair -f fixture/Model.Dockerfile .
+docker build -q -t watheq-repair -f fixture/Model.Dockerfile fixture
 docker network create --internal "$net" >/dev/null
 trap 'docker logs "$net" 2>&1 | head -40; docker rm -f "$net" >/dev/null; docker network rm "$net" >/dev/null' EXIT
 docker run --rm --network none watheq-repair codex --version

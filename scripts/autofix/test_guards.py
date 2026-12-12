@@ -9,6 +9,25 @@ from verify_results import verify
 
 
 class Safety(unittest.TestCase):
+    def test_incremental_tools_are_flattened_and_limited_to_local_execution(self):
+        shell = dict(type="function", name="exec_command", parameters={"type": "object"})
+        custom = dict(type="custom", name="exec", description="local execution")
+        for tool in (shell, custom):
+            group = dict(type="namespace", name="functions", tools=[tool, dict(type="function", name="request_user_input")])
+            other = dict(type="namespace", name="collaboration", tools=[dict(type="function", name="spawn_agent")])
+            item = dict(type="additional_tools", tools=[group, other])
+            message = dict(type="message", role="user", content="fixture")
+            request = dict(model=MODEL, stream=True, input=[item, message])
+            safe = json.loads(clean_request(request))
+            self.assertEqual(safe["input"], [message])
+            self.assertEqual(safe["tools"], [tool])
+            for invalid in ([other], [dict(type="web_search")],
+                            [dict(group, tools=[dict(type="web_search", name="exec_command")])]):
+                with self.assertRaises(ValueError):
+                    clean_request(dict(request, input=[dict(item, tools=invalid), message]))
+            with self.assertRaises(ValueError):
+                clean_request(dict(request, input=[item]))
+
     def test_sandbox_never_exempts_ci_or_automation(self):
         review = dict(id=28773268, enforcement="active", bypass_actors=[ADMIN], rules=[dict(type="update"),
             dict(type="pull_request", parameters=dict(required_approving_review_count=1,
