@@ -21,4 +21,4 @@ timeout 90s docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security
   codex exec --skip-git-repo-check --ephemeral --dangerously-bypass-approvals-and-sandbox \
   'Check the local tool and return fixture success.' > "$work/reply"
 grep -Fx 'fixture success' "$work/reply"
-docker logs "$net" | grep -Fx 'requests=2 remaining_microdollars=498000'
+timeout 20s docker exec "$net" python3 -B /gateway.py --seal | grep -Fx 'requests=2 remaining_microdollars=498000'

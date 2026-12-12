@@ -9,6 +9,67 @@ from verify_results import verify
 
 
 class Safety(unittest.TestCase):
+    def test_receipt_queues_behind_the_final_stream(self):
+        from http.client import HTTPConnection
+        from http.server import HTTPServer
+        from threading import Event, Thread
+        from gateway import Gateway
+
+        ledger = Ledger()
+        ledger.reconcile(ledger.reserve(b'first'), {'cost': '0.001'})
+        started, finish = Event(), Event()
+
+        class Delayed(Gateway):
+            def do_POST(self):
+                if self.path != '/fixture':
+                    return super().do_POST()
+                ledger.reserve(b'second')
+                started.set()
+                finish.wait(5)  # Stream ends with no confirmed usage.
+                self.send_response(200)
+                self.end_headers()
+
+        with HTTPServer(('127.0.0.1', 0), Delayed) as server:
+            server.ledger = ledger
+            thread = Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+            thread.start()
+            stream = HTTPConnection(*server.server_address, timeout=3)
+            receipt = HTTPConnection(*server.server_address, timeout=3)
+            try:
+                stream.request('POST', '/fixture', b'')
+                self.assertTrue(started.wait(2))
+                receipt.request('POST', '/seal', b'')
+                finish.set()
+                self.assertEqual(stream.getresponse().status, 200)
+                self.assertEqual(receipt.getresponse().status, 409)
+                self.assertTrue(ledger.closed)
+            finally:
+                finish.set()
+                stream.close()
+                receipt.close()
+                server.shutdown()
+                thread.join(2)
+
+    def test_final_receipt_requires_every_request_and_closes_the_ledger(self):
+        empty = Ledger()
+        with self.assertRaises(ValueError):
+            empty.seal()
+        for last in ('pending', 'missing', 'confirmed'):
+            ledger = Ledger()
+            ledger.reconcile(ledger.reserve(b'first'), {'cost': '0.001'})
+            reserve = ledger.reserve(b'second')
+            if last == 'missing':
+                with self.assertRaises(ValueError):
+                    ledger.reconcile(reserve, {'cost': None})
+            if last == 'confirmed':
+                ledger.reconcile(reserve, {'cost': '0.001'})
+                self.assertEqual(ledger.seal(), 'requests=2 remaining_microdollars=498000')
+            else:
+                with self.assertRaises(ValueError):
+                    ledger.seal()
+            with self.assertRaises(ValueError):
+                ledger.reserve(b'late')
+
     def test_incremental_tools_are_flattened_and_limited_to_local_execution(self):
         shell = dict(type="function", name="exec_command", parameters={"type": "object"})
         custom = dict(type="custom", name="exec", description="local execution")

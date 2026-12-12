@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import sys
 from urllib.request import urlopen
 from decimal import Decimal, ROUND_CEILING
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -91,17 +92,27 @@ class Ledger:
     def __init__(self):
         self.remaining = CAP
         self.calls = 0
+        self.confirmed = 0
+        self.closed = False
+
+    def seal(self):
+        self.closed = True
+        if not self.calls or self.calls != self.confirmed:
+            raise ValueError("Incomplete usage")
+        return "requests=%d remaining_microdollars=%d" % (self.calls, self.remaining)
 
     def reserve(self, body):
         # Text only. Bound tokens by serialized UTF-8 bytes plus framing and cache-write margin.
         reserve = (len(body) + 8192) * 3 + MAX_OUTPUT * 10
-        if len(body) > MAX_BYTES or reserve > self.remaining or self.calls >= MAX_CALLS:
+        if self.closed or self.calls != self.confirmed or len(body) > MAX_BYTES or reserve > self.remaining or self.calls >= MAX_CALLS:
             raise ValueError("Investigation limit")
         self.calls += 1
         self.remaining -= reserve
         return reserve
 
     def reconcile(self, reserve, usage):
+        if self.closed or self.calls != self.confirmed + 1 or not isinstance(usage, dict) or usage.get("cost") is None:
+            raise ValueError("Missing usage or reservation")
         cost = Decimal(str(usage["cost"]))
         if not cost.is_finite() or cost <= 0:
             raise ValueError("Unconfirmed cost")
@@ -109,6 +120,7 @@ class Ledger:
         if actual > reserve:
             raise ValueError("Reservation exceeded")
         self.remaining += reserve - actual
+        self.confirmed += 1
 
 
 class Gateway(BaseHTTPRequestHandler):
@@ -119,6 +131,17 @@ class Gateway(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
+        # HTTPServer is serial. Only the host via docker exec can request a
+        # receipt, and it queues behind the last stream including its EOF.
+        if self.path == "/seal" and self.client_address[0] == "127.0.0.1":
+            try:
+                receipt = self.server.ledger.seal().encode()
+            except ValueError:
+                return self.send_error(409)
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(receipt)))
+            self.end_headers()
+            return self.wfile.write(receipt)
         if self.path != "/api/v1/responses":
             print("gateway=unsupported_route", flush=True)
             return self.send_error(404)
@@ -172,6 +195,14 @@ class Gateway(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--seal"]:
+        client = http.client.HTTPConnection("127.0.0.1", 8080, timeout=15)
+        client.request("POST", "/seal", b"")
+        response = client.getresponse()
+        if response.status != 200:
+            sys.exit(1)
+        print(response.read().decode("ascii"))
+        sys.exit(0)
     with HTTPServer(("0.0.0.0", 8080), Gateway) as server:
         server.ledger = Ledger()
         server.serve_forever()
