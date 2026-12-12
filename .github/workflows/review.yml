@@ -1,0 +1,34 @@
+name: Validate synthetic repair before human merge
+on: pull_request
+permissions: {contents: read}
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SIGNAL: optimize
+      KIND: Error
+      ISSUE: '2163'
+      RELEASE: ${{ github.sha }}
+      BASE_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: python3 -B -m unittest discover -s scripts/autofix -p 'test_*.py'
+      - run: node --test scripts/autofix/check-enabled.test.mjs
+      - name: Verify the paid path is locked without a trial credential
+        run: |
+          node --check fixture/exercise.mjs
+          bash -n scripts/autofix/repair.sh
+          if ISSUE=2263 OPENROUTER_API_KEY=synthetic TRIAL_SHA="$GITHUB_SHA" python3 fixture/services.py budget; then exit 1; fi
+      - name: Verify the synthetic regression against this revision
+        if: github.head_ref == 'codex/qualify-guards'
+        env:
+          OPENROUTER_API_KEY: synthetic
+        run: |
+          bash scripts/autofix/repair.sh
+          bash scripts/autofix/verify.sh
+      - name: Check effective review protection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/autofix/policy.py

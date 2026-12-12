@@ -1,5 +1,11 @@
 name: Signed sandbox qualification
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      paid_trial:
+        description: One approved isolated repair after deterministic qualification
+        type: boolean
+        default: false
 permissions: {}
 jobs:
   exercise:
@@ -13,6 +19,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node --import tsx fixture/exercise.mjs
         env:
+          PAID_TRIAL: ${{ inputs.paid_trial }}
           GH_TOKEN: ${{ github.token }}
           AUTOFIX_DISPATCH_TOKEN: ${{ github.token }}
           AUTOFIX_REPOSITORY: ${{ github.repository }}

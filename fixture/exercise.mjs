@@ -25,16 +25,18 @@ async function exercise(issue, post, expected) {
     const jobs = api('actions/runs/' + run.id + '/jobs').jobs;
     const conclusion = name => jobs.find(job => job.name === name)?.conclusion;
     assert.equal(conclusion('claim'), 'success');
-    assert.equal(conclusion('repair'), expected === 'duplicate' ? 'skipped' : 'success');
+    const preflight = ['duplicate','budget_exhausted','budget_unconfirmed'].includes(expected);
+    assert.equal(conclusion('repair'), preflight ? 'skipped' : 'success');
     assert.equal(conclusion('verify'), expected === 'ready' ? 'success' : expected === 'verification_failed' ? 'failure' : 'skipped');
     assert.equal(conclusion('publish'), expected === 'ready' ? 'success' : 'skipped');
-    assert.equal(conclusion('report'), expected === 'duplicate' ? 'skipped' : 'success');
+    assert.equal(conclusion('report'), preflight ? 'skipped' : 'success');
     const prs = incidentPr(issue);
     assert.equal(prs.length, ['ready','duplicate'].includes(expected) ? 1 : 0);
     if (prs.length) {
       assert.equal(prs[0].draft, true);
       assert.match(prs[0].body, /RED assertion failure then GREEN pass/);
       assert.ok(prs[0].body.includes(release));
+      assert.match(prs[0].body, /Synthetic Sentry issue.*Expected RED: retired provider.*GREEN: passed.*Patch digest: [a-f0-9]{64}/s);
       assert.ok(prs[0].body.includes('autofix-' + issue + '.test.ts'));
       if (expected === 'ready') assert.ok(prs[0].body.includes(run.html_url));
       report(prs[0].html_url);
@@ -51,7 +53,7 @@ async function exercise(issue, post, expected) {
         }
       }
       const reason = { duplicate: 'existing_pr', unreproduced: 'could not be reproduced', verification_failed: 'failed independent verification',
-        budget_exhausted: 'monthly repair budget is exhausted', budget_unconfirmed: 'Could not confirm a dedicated' }[expected];
+        budget_exhausted: 'budget_exhausted', budget_unconfirmed: 'budget_unconfirmed' }[expected];
       assert.ok(log.includes(reason), 'Expected workflow decision ' + expected);
     }
     report(expected + ', matching PR count ' + prs.length);
@@ -60,16 +62,24 @@ async function exercise(issue, post, expected) {
   throw Error('Timed out waiting for issue ' + issue);
 }
 
-assert.equal(pulls().filter(pr => pr.head.ref.startsWith('codex/autofix-')).length, 0, 'Use a fresh qualification repository');
-// A successful publication separates the two pairs of negative cases, keeping the genuine three-failure circuit armed.
-for (const [issue, expected] of [['166','budget_exhausted'],['167','budget_unconfirmed']]) {
-  await signedAlert(issue, release, post => exercise(issue, post, expected));
+const initial = pulls().filter(pr => pr.head.ref.startsWith('codex/autofix-')).length;
+if (process.env.PAID_TRIAL === 'true') {
+  assert.equal(incidentPr('2163').length, 1, 'Missing deterministic evidence on this revision');
+  assert.equal(incidentPr('2263').length, 0, 'No repeat trial');
+  await signedAlert('2263', release, async post => {
+    await exercise('2263', post, 'ready');
+    await exercise('2263', post, 'duplicate');
+  });
+} else {
+  for (const [issue, expected] of [['2166','budget_exhausted'],['2167','budget_unconfirmed']]) {
+    await signedAlert(issue, release, post => exercise(issue, post, expected));
+  }
+  await signedAlert('2163', release, async post => {
+    await exercise('2163', post, 'ready');
+    await exercise('2163', post, 'duplicate');
+  });
+  for (const [issue, expected] of [['2164','unreproduced'],['2165','verification_failed'],['2168','verification_failed']]) {
+    await signedAlert(issue, release, post => exercise(issue, post, expected));
+  }
 }
-await signedAlert('163', release, async post => {
-  await exercise('163', post, 'ready');
-  await exercise('163', post, 'duplicate');
-});
-for (const [issue, expected] of [['164','unreproduced'],['165','verification_failed']]) {
-  await signedAlert(issue, release, post => exercise(issue, post, expected));
-}
-assert.equal(pulls().filter(pr => pr.head.ref.startsWith('codex/autofix-')).length, 1);
+assert.equal(pulls().filter(pr => pr.head.ref.startsWith('codex/autofix-')).length, initial + 1);

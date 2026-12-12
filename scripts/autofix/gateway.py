@@ -1,0 +1,130 @@
+"""One serial Responses API gateway per investigation. No client-supplied routing."""
+import http.client
+import json
+import os
+from urllib.request import urlopen
+from decimal import Decimal, ROUND_CEILING
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+MODEL = "openai/gpt-6.2-sol"
+CAP = 500_000  # microdollars
+MAX_CALLS = 12
+MAX_BYTES = 110_000
+MAX_OUTPUT = 4096
+
+
+def check_rates(models):
+    [rates] = [model["pricing"] for model in models if model["id"] == MODEL]
+    ceilings = {"prompt": "0.000002", "completion": "0.00001", "input_cache_write": "0.000003",
+                "input_cache_read": "0.000002", "request": "0", "internal_reasoning": "0"}
+    for field, maximum in ceilings.items():
+        value = rates[field] if field in ("prompt", "completion") else rates.get(field, "0")
+        if not 0 <= Decimal(value) <= Decimal(maximum):
+            raise ValueError("Unknown or excessive model rate")
+    if any(int(tier.get("min_prompt_tokens", 0)) <= MAX_BYTES + 8192 for tier in rates.get("overrides", [])):
+        raise ValueError("Variable pricing within the request limit")
+
+
+def clean_request(data):
+    if data.get("model") != MODEL or data.get("stream") is not True:
+        raise ValueError("Unexpected model or mode")
+    tools = data.get("tools", [])
+    if not isinstance(tools, list) or any(tool["type"] not in ("function", "custom") for tool in tools):
+        raise ValueError("Only local tools permitted")
+    items = data["input"]
+    if not isinstance(items, list) or not items or len(items) > 128:
+        raise ValueError("Invalid input")
+    for item in items:
+        if item.get("type", "message") not in ("message", "function_call", "function_call_output",
+                                                "custom_tool_call", "custom_tool_call_output", "reasoning"):
+            raise ValueError("Unbounded input type")
+        for field in ("content", "output"):
+            parts = item.get(field, "")
+            if not isinstance(parts, str) and (not isinstance(parts, list) or any(
+                    part["type"] not in ("input_text", "output_text") for part in parts)):
+                raise ValueError("Only text inputs permitted")
+    allowed = ("model", "instructions", "input", "tools", "stream", "parallel_tool_calls")
+    safe = {key: data[key] for key in allowed if key in data}
+    safe.update(store=False, reasoning={"effort": "medium"}, max_output_tokens=MAX_OUTPUT,
+                provider={"only": ["OpenAI"], "allow_fallbacks": False, "require_parameters": True,
+                          "max_price": {"prompt": 2, "completion": 10, "request": 0}})
+    return json.dumps(safe, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+
+class Ledger:
+    def __init__(self):
+        self.remaining = CAP
+        self.calls = 0
+
+    def reserve(self, body):
+        # Text only. Bound tokens by serialized UTF-8 bytes plus framing and cache-write margin.
+        reserve = (len(body) + 8192) * 3 + MAX_OUTPUT * 10
+        if len(body) > MAX_BYTES or reserve > self.remaining or self.calls >= MAX_CALLS:
+            raise ValueError("Investigation limit")
+        self.calls += 1
+        self.remaining -= reserve
+        return reserve
+
+    def reconcile(self, reserve, usage):
+        cost = Decimal(str(usage["cost"]))
+        if not cost.is_finite() or cost <= 0:
+            raise ValueError("Unconfirmed cost")
+        actual = int((cost * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
+        if actual > reserve:
+            raise ValueError("Reservation exceeded")
+        self.remaining += reserve - actual
+
+
+class Gateway(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.send_error(404)
+
+    def do_POST(self):
+        if self.path != "/api/v1/responses":
+            return self.send_error(404)
+        try:
+            size = int(self.headers["Content-Length"])
+            if not 0 < size <= MAX_BYTES or self.headers.get("Transfer-Encoding"):
+                raise ValueError()
+            body = clean_request(json.loads(self.rfile.read(size)))
+            reserve = self.server.ledger.reserve(body)
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            return self.send_error(400, "Unsupported request or budget reached")
+        upstream = http.client.HTTPSConnection("openrouter.ai", timeout=150)
+        try:
+            with urlopen("https://openrouter.ai/api/v1/models", timeout=10) as catalogue:
+                check_rates(json.load(catalogue)["data"])
+            upstream.request("POST", self.path, body, {
+                "Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"],
+                "Content-Type": "application/json", "Accept": "text/event-stream"})
+            response = upstream.getresponse()
+            if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
+                self.server.ledger.remaining = 0
+                return self.send_error(502, "Provider unavailable")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            usage = None
+            for line in response:
+                if line.startswith(b"data:") and line[5:].strip() != b"[DONE]":
+                    event = json.loads(line[5:])
+                    if event.get("type") == "response.completed":
+                        usage = event["response"]["usage"]
+                self.wfile.write(line)
+            self.server.ledger.reconcile(reserve, usage)
+        except Exception:
+            # A failed connection may still have been billed. Never release the reservation.
+            self.server.ledger.remaining = 0
+        finally:
+            upstream.close()
+            print("requests=%d remaining_microdollars=%d" % (
+                self.server.ledger.calls, self.server.ledger.remaining), flush=True)
+
+
+if __name__ == "__main__":
+    with HTTPServer(("0.0.0.0", 8080), Gateway) as server:
+        server.ledger = Ledger()
+        server.serve_forever()
