@@ -63,14 +63,23 @@ async function exercise(issue, post, expected) {
 }
 
 const initial = pulls().filter(pr => pr.head.ref.startsWith('codex/autofix-')).length;
-for (const [issue, expected] of [['2166','budget_exhausted'],['2167','budget_unconfirmed']]) {
-  await signedAlert(issue, release, post => exercise(issue, post, expected));
-}
-await signedAlert('2163', release, async post => {
-  await exercise('2163', post, 'ready');
-  await exercise('2163', post, 'duplicate');
-});
-for (const [issue, expected] of [['2164','unreproduced'],['2165','verification_failed'],['2168','verification_failed']]) {
-  await signedAlert(issue, release, post => exercise(issue, post, expected));
+if (process.env.PAID_TRIAL === 'true') {
+  assert.equal(incidentPr('2163').length, 1, 'Missing deterministic evidence on this revision');
+  assert.equal(incidentPr('2263').length, 0, 'No repeat trial');
+  await signedAlert('2263', release, async post => {
+    await exercise('2263', post, 'ready');
+    await exercise('2263', post, 'duplicate');
+  });
+} else {
+  for (const [issue, expected] of [['2166','budget_exhausted'],['2167','budget_unconfirmed']]) {
+    await signedAlert(issue, release, post => exercise(issue, post, expected));
+  }
+  await signedAlert('2163', release, async post => {
+    await exercise('2163', post, 'ready');
+    await exercise('2163', post, 'duplicate');
+  });
+  for (const [issue, expected] of [['2164','unreproduced'],['2165','verification_failed'],['2168','verification_failed']]) {
+    await signedAlert(issue, release, post => exercise(issue, post, expected));
+  }
 }
 assert.equal(pulls().filter(pr => pr.head.ref.startsWith('codex/autofix-')).length, initial + 1);

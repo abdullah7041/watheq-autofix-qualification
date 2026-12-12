@@ -7,7 +7,15 @@ git clone -q --no-checkout --separate-git-dir="$meta" "$GITHUB_WORKSPACE" "$sour
 git -C "$source_dir" checkout -q --detach "$RELEASE"
 # The container sees a source export. Its Git object store and remote stay on the host.
 unlink "$source_dir/.git"
-docker build -q -t watheq-repair -f scripts/autofix/Dockerfile .
+if [[ "$ISSUE" == 2263 ]]; then
+  [[ "$TRIAL_SHA" == "$RELEASE" && "$GITHUB_SHA" == "$RELEASE" && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+  docker build -q -t watheq-repair -f fixture/Model.Dockerfile .
+  # Keep the known answer and the qualification harness out of the model input.
+  git --git-dir="$meta" --work-tree="$source_dir" rm -q -r -- fixture scripts .github README.md
+  git --git-dir="$meta" --work-tree="$source_dir" -c user.name=Fixture -c user.email=fixture@example.test commit -qm 'Isolate provider source'
+else
+  docker build -q -t watheq-repair -f scripts/autofix/Dockerfile .
+fi
 mkdir -p "$RUNNER_TEMP/model-home/.codex" "$RUNNER_TEMP/repair"
 cat > "$RUNNER_TEMP/model-home/.codex/config.toml" <<'TOML'
 model = "openai/gpt-6.2-sol"
@@ -31,10 +39,16 @@ Run the test before the fix. If it fails for the reported reason, correct the pr
 Leave only the new test and minimal production code in src, netlify/functions or netlify/lib. Do not edit existing tests, manifests or monitoring to suppress the failure.
 If there is insufficient incident evidence, an upstream outage, or a security incident requiring investigation, leave the source untouched.
 Write a single status to /home/repair/result: candidate, upstream, or unreproduced. No fix is released by this job."
+if [[ "$ISSUE" == 2263 ]]; then
+  prompt+=" This tiny synthetic project has no CLAUDE.md. Investigate netlify/lib/model-registry.js. The retired Flash route returns 404. The successor google/gemini-3.5-flash-lite returns a valid summary. A refusal must be AI_PROVIDER_ERROR before charge. Use only local synthetic callbacks. Work within twelve model calls."
+fi
 if ! timeout 18m docker run "${opts[@]}" --network "$network" -e ISSUE -e MODEL_GATEWAY=isolated-runner watheq-repair \
   codex exec --skip-git-repo-check --ephemeral --dangerously-bypass-approvals-and-sandbox "$prompt" >/dev/null 2>&1; then
   echo 'status=unverified' >> "$GITHUB_OUTPUT"
   exit 0
+fi
+if [[ "$ISSUE" == 2263 ]]; then
+  docker logs "$gateway" 2>/dev/null | grep -E '^requests=[0-9]+ remaining_microdollars=[0-9]+$' | tail -1 >> "$GITHUB_STEP_SUMMARY"
 fi
 result="$RUNNER_TEMP/model-home/result"
 if [[ ! -f "$result" || -L "$result" || $(stat -c %s "$result") -gt 32 ]]; then
