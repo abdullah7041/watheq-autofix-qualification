@@ -9,7 +9,8 @@ ADMIN = {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_req
 # GitHub hides bypass lists from job tokens. These exact revisions were inspected
 # with owner access. Any edit, including a bypass change, invalidates the pin.
 REVIEWED = {
-    28773268: ("2026-12-04T18:28:11.389Z", []),
+    28773268: ("2026-12-12T10:28:07.810Z", [ADMIN]),
+    29358384: ("2026-12-12T10:28:05.561Z", []),
     28836833: ("2026-12-12T01:08:54.853Z", [ADMIN]),
     28836827: ("2026-12-05T22:27:18.963Z", []),
 }
@@ -35,17 +36,22 @@ def protected(effective, rulesets, sandbox=False):
         if not isinstance(actors, list):
             continue
         rules = {rule["type"]: rule.get("parameters", {}) for rule in item["rules"]}
-        checks = rules.get("required_status_checks", {}).get("required_status_checks", [])
-        if not actors and any(c.get("context") == "quality" and c.get("integration_id") == 15368 for c in checks):
-            ci = True
+        policy = rules.get("required_status_checks", {})
+        checks = {(c.get("context"), c.get("integration_id")) for c in policy.get("required_status_checks", [])}
+        if not actors:
+            if sandbox:
+                ci |= policy.get("strict_required_status_checks_policy") is True and {
+                    ("regression", 15368), ("GitGuardian Security Checks", 46505)
+                }.issubset(checks)
+            else:
+                ci |= ("quality", 15368) in checks
         params = rules.get("pull_request", {})
         if params.get("required_approving_review_count", 0) < 1 or not params.get("dismiss_stale_reviews_on_push"):
             continue
-        if sandbox:
-            review |= not actors and params.get("require_last_push_approval") is True
-        else:
-            review |= "update" in rules and actors == [ADMIN]
-    return review and (sandbox or ci)
+        if sandbox and not (params.get("require_last_push_approval") and params.get("require_code_owner_review")):
+            continue
+        review |= "update" in rules and actors == [ADMIN]
+    return review and ci
 
 
 def require_policy():

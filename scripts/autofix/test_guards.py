@@ -9,6 +9,24 @@ from verify_results import verify
 
 
 class Safety(unittest.TestCase):
+    def test_sandbox_never_exempts_ci_or_automation(self):
+        review = dict(id=28773268, enforcement="active", bypass_actors=[ADMIN], rules=[dict(type="update"),
+            dict(type="pull_request", parameters=dict(required_approving_review_count=1,
+                dismiss_stale_reviews_on_push=True, require_last_push_approval=True, require_code_owner_review=True))])
+        required = [dict(context="regression", integration_id=15368),
+                    dict(context="GitGuardian Security Checks", integration_id=46505)]
+        ci = dict(id=29358384, enforcement="active", bypass_actors=[], rules=[
+            dict(type="required_status_checks", parameters=dict(strict_required_status_checks_policy=True,
+                required_status_checks=required))])
+        effective = [dict(ruleset_id=item["id"]) for item in [review, ci]]
+        self.assertTrue(protected(effective, [review, ci], True))
+        self.assertFalse(protected(effective, [review], True))
+        self.assertFalse(protected(effective, [review, dict(ci, bypass_actors=[ADMIN])], True))
+        for extra in (dict(actor_type="Integration"), dict(ADMIN, bypass_mode="always")):
+            self.assertFalse(protected(effective, [dict(review, bypass_actors=[extra]), ci], True))
+        required.pop()
+        self.assertFalse(protected(effective, [review, ci], True))
+
     def test_hidden_bypasses_require_exact_owner_reviewed_revision(self):
         item = dict(id=28836833, updated_at="2026-12-12T04:08:54.853+03:00")
         self.assertEqual(actors_for(item), [ADMIN])
