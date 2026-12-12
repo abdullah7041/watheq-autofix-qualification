@@ -52,6 +52,8 @@ def contract(data):
         print("additional tools fields", sorted(item.keys()))
         for key, value in item.items():
             if isinstance(value, list):
+                for group in value:
+                    print("nested", group.get("name"), [(t.get("type"), t.get("name")) for t in group.get("tools", [])])
                 print(key, len(value), [(t.get("type"), t.get("name"), sorted(t.keys())) if isinstance(t, dict)
                                         else type(t).__name__ for t in value[:12]])
             elif isinstance(value, dict):

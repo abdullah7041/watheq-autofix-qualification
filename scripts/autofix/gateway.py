@@ -25,6 +25,33 @@ def check_rates(models):
         raise ValueError("Variable pricing within the request limit")
 
 
+def local_tools(items):
+    # Codex 0.172 places local descriptors in an additional_tools input item.
+    # Send only the two shell functions to the Responses API. Never forward
+    # hosted tools, delegation, remote servers, or the opaque descriptor item.
+    functions = {}
+    for item in items:
+        if item.get("type") != "additional_tools":
+            continue
+        if not isinstance(item.get("tools"), list):
+            raise ValueError("Invalid tool definitions")
+        for group in item["tools"]:
+            if group.get("type") != "namespace" or not isinstance(group.get("tools"), list):
+                raise ValueError("Only local tool namespaces permitted")
+            if group.get("name") != "functions":
+                continue
+            for tool in group["tools"]:
+                name = tool.get("name")
+                if name not in ("exec_command", "write_stdin"):
+                    continue
+                if tool["type"] != "function" or not isinstance(tool.get("parameters"), dict):
+                    raise ValueError("Invalid local function")
+                functions[name] = {key: tool[key] for key in ("name", "type", "parameters", "description") if key in tool}
+    if "exec_command" not in functions:
+        raise ValueError("No local execution tool")
+    return list(functions.values())
+
+
 def clean_request(data):
     if data.get("model") != MODEL or data.get("stream") is not True:
         raise ValueError("Unexpected model or mode")
@@ -34,6 +61,11 @@ def clean_request(data):
     items = data["input"]
     if not isinstance(items, list) or not items or len(items) > 128:
         raise ValueError("Invalid input")
+    if any(item.get("type") == "additional_tools" for item in items):
+        tools = local_tools(items)
+        items = [item for item in items if item.get("type") != "additional_tools"]
+        if not items:
+            raise ValueError("Missing conversation")
     for item in items:
         if item.get("type", "message") not in ("message", "function_call", "function_call_output",
                                                 "custom_tool_call", "custom_tool_call_output", "reasoning"):
@@ -45,6 +77,7 @@ def clean_request(data):
                 raise ValueError("Only text inputs permitted")
     allowed = ("model", "instructions", "input", "tools", "stream", "parallel_tool_calls")
     safe = {key: data[key] for key in allowed if key in data}
+    safe.update(tools=tools, input=items)
     safe.update(store=False, reasoning={"effort": "medium"}, max_output_tokens=MAX_OUTPUT,
                 provider={"only": ["OpenAI"], "allow_fallbacks": False, "require_parameters": True,
                           "max_price": {"prompt": 2, "completion": 10, "request": 0}})
