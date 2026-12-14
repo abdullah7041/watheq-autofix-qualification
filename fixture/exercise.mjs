@@ -62,23 +62,27 @@ async function exercise(issue, post, expected) {
   throw Error('Timed out waiting for issue ' + issue);
 }
 
-const initial = pulls().filter(pr => pr.head.ref.startsWith('codex/autofix-')).length;
-if (process.env.PAID_TRIAL === 'true') {
-  assert.equal(incidentPr('2163').length, 1, 'Missing deterministic evidence on this revision');
-  assert.equal(incidentPr('2263').length, 0, 'No repeat trial');
-  await signedAlert('2263', release, async post => {
-    await exercise('2263', post, 'ready');
-    await exercise('2263', post, 'duplicate');
+const history = pulls();
+const openRepairs = history.filter(pr => pr.state === 'open' && /^codex\/autofix-\d+-/.test(pr.head.ref));
+const paid = process.env.PAID_TRIAL === 'true';
+assert.ok(openRepairs.length + (paid ? 1 : 2) <= 3, 'Insufficient draft slots under the three-PR limit');
+const initial = history.filter(pr => pr.head.ref.startsWith('codex/autofix-')).length;
+if (paid) {
+  assert.equal(incidentPr('3163').length, 1, 'Missing deterministic evidence on this revision');
+  assert.equal(incidentPr('3263').length, 0, 'No repeat trial');
+  await signedAlert('3263', release, async post => {
+    await exercise('3263', post, 'ready');
+    await exercise('3263', post, 'duplicate');
   });
 } else {
-  for (const [issue, expected] of [['2166','budget_exhausted'],['2167','budget_unconfirmed']]) {
+  for (const [issue, expected] of [['3166','budget_exhausted'],['3167','budget_unconfirmed']]) {
     await signedAlert(issue, release, post => exercise(issue, post, expected));
   }
-  await signedAlert('2163', release, async post => {
-    await exercise('2163', post, 'ready');
-    await exercise('2163', post, 'duplicate');
+  await signedAlert('3163', release, async post => {
+    await exercise('3163', post, 'ready');
+    await exercise('3163', post, 'duplicate');
   });
-  for (const [issue, expected] of [['2164','unreproduced'],['2165','verification_failed'],['2168','verification_failed']]) {
+  for (const [issue, expected] of [['3164','unreproduced'],['3165','verification_failed'],['3168','verification_failed']]) {
     await signedAlert(issue, release, post => exercise(issue, post, expected));
   }
 }

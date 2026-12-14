@@ -11,7 +11,7 @@ import incident
 if os.environ['GITHUB_REPOSITORY'] != 'abdullah7041/watheq-autofix-qualification':
     raise SystemExit('Unexpected repository')
 if sys.argv[1] == 'budget':
-    if os.environ['ISSUE'] == '2263':
+    if os.environ['ISSUE'] == '3263':
         if os.environ.get('OPENROUTER_API_KEY', 'synthetic') == 'synthetic' or os.environ.get('TRIAL_SHA') != os.environ['GITHUB_SHA'] or os.environ['RELEASE'] != os.environ['GITHUB_SHA']:
             raise SystemExit('Trial revision not approved')
         # This isolated key must be capped independently of the production credential.
@@ -28,9 +28,9 @@ if sys.argv[1] == 'budget':
             incident.budget()
         raise SystemExit(0)
     data = dict(limit=5, limit_reset='monthly', include_byok_in_limit=True, limit_remaining=5)
-    if os.environ['ISSUE'] == '2166':
+    if os.environ['ISSUE'] == '3166':
         data['limit_remaining'] = 0
-    if os.environ['ISSUE'] == '2167':
+    if os.environ['ISSUE'] == '3167':
         del data['limit']
     with patch.object(incident, 'urlopen', return_value=io.BytesIO(json.dumps({'data': data}).encode())):
         incident.budget()
